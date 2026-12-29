@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Moving geofence workflow</title>
+    <style>
+      :root {
+        --bg: #f2f6f6;
+        --fg: #13302e;
+        --card: #fff;
+        --a: #0f766e;
+        --bad: #b91c1c;
+        --on: #d5f1ec;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --bg: #0f1e1d;
+          --fg: #ddefec;
+          --card: #172b29;
+          --a: #4fd1c0;
+          --bad: #fca5a5;
+          --on: #1f4a44;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 640px;
+        margin: auto;
+        padding: 20px 16px;
+      }
+      h1 {
+        font-size: 1.6rem;
+        margin: 0 0 12px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 8px;
+      }
+      button {
+        font: inherit;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--a);
+        background: var(--card);
+        color: var(--fg);
+        cursor: pointer;
+      }
+      button[aria-pressed="true"] {
+        background: var(--a);
+        color: var(--bg);
+      }
+      svg {
+        width: 100%;
+        background: var(--card);
+        border-radius: 12px;
+        margin: 8px 0;
+      }
+      svg text {
+        fill: var(--fg);
+        font-size: 13px;
+      }
+      .ring {
+        fill: none;
+        stroke: var(--a);
+        stroke-width: 2;
+        stroke-dasharray: 6 5;
+        transition:
+          cx 1s,
+          opacity 0.5s;
+      }
+      #dot {
+        fill: var(--a);
+        transition: cx 1.5s linear;
+      }
+      ol {
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        background: var(--card);
+        border-left: 4px solid transparent;
+        padding: 8px 12px;
+        margin: 6px 0;
+        border-radius: 6px;
+        opacity: 0.45;
+        transition: 0.4s;
+      }
+      li.on {
+        opacity: 1;
+        background: var(--on);
+        border-color: var(--a);
+      }
+      li.stop {
+        border-color: var(--bad);
+        color: var(--bad);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>What happens when you leave the circle</h1>
+      <div class="row" id="os">
+        <button data-v="android" aria-pressed="true">Android</button
+        ><button data-v="ios">iOS</button>
+      </div>
+      <div class="row" id="state">
+        <button data-v="bg" aria-pressed="true">Background</button
+        ><button data-v="swipe">Swiped away</button
+        ><button data-v="reboot">Rebooted</button
+        ><button data-v="force">Force stopped</button>
+      </div>
+      <svg
+        viewBox="0 0 400 170"
+        role="img"
+        aria-label="A phone moving out of a 500 metre circle"
+      >
+        <circle class="ring" id="old" cx="100" cy="85" r="65" />
+        <circle class="ring" id="new" cx="290" cy="85" r="65" opacity="0" />
+        <circle id="dot" cx="100" cy="85" r="10" />
+        <text x="10" y="20">500 m circle</text>
+      </svg>
+      <div class="row"><button id="play">Play</button></div>
+      <ol id="steps" aria-live="polite"></ol>
+    </main>
+    <script>
+      var os = "android",
+        state = "bg",
+        timers = [];
+      var $ = function (id) {
+        return document.getElementById(id);
+      };
+      function steps() {
+        var a = os === "android";
+        if (state === "force")
+          return a
+            ? [
+                "You move out of the circle",
+                "Android has stopped the app and cleared its geofences",
+                "No callback and no upload until the user opens the app",
+              ]
+            : [
+                "iOS has no Force stop button",
+                "The closest action is swiping the app away: choose “Swiped away”",
+              ];
+        var first = {
+          bg: "App is in the background",
+          swipe: "App was swiped from recent apps",
+          reboot: a
+            ? "Phone restarted: native_geofence registers the circle again"
+            : "Phone restarted and unlocked: iOS still holds the circle",
+        }[state];
+        return [
+          first,
+          a
+            ? "Android’s GeofencingClient detects the exit"
+            : "iOS’s CLLocationManager detects the exit",
+          a
+            ? "A BroadcastReceiver wakes the plugin"
+            : "iOS wakes or relaunches the app in the background",
+          "native_geofence runs your Dart callback with no screen",
+          "geolocator reads the current location",
+          "A new circle is registered around it",
+          "Location is saved, then sent to the webhook or backend",
+          a
+            ? "Some phone makers’ battery savers can delay or block this"
+            : "Background time is short, so an unfinished upload is retried later",
+        ];
+      }
+      function reset() {
+        timers.forEach(clearTimeout);
+        timers = [];
+        $("dot").setAttribute("cx", 100);
+        $("new").setAttribute("opacity", 0);
+        $("old").setAttribute("opacity", 1);
+        $("steps").innerHTML = "";
+        steps().forEach(function (t) {
+          var li = document.createElement("li");
+          li.textContent = t;
+          $("steps").appendChild(li);
+        });
+      }
+      function play() {
+        reset();
+        var list = $("steps").children,
+          blocked = state === "force";
+        if (blocked && os === "ios") {
+          for (var j = 0; j < list.length; j++) list[j].className = "on";
+          return;
+        }
+        $("dot").setAttribute("cx", 290);
+        Array.prototype.forEach.call(list, function (li, i) {
+          timers.push(
+            setTimeout(function () {
+              li.className =
+                "on" + (blocked && i === list.length - 1 ? " stop" : "");
+              if (!blocked && i === 5) {
+                $("new").setAttribute("opacity", 1);
+                $("old").setAttribute("opacity", 0.25);
+              }
+            }, i * 1100),
+          );
+        });
+      }
+      ["os", "state"].forEach(function (g) {
+        $(g).onclick = function (e) {
+          var v = e.target.dataset.v;
+          if (!v) return;
+          if (g === "os") os = v;
+          else state = v;
+          Array.prototype.forEach.call($(g).children, function (b) {
+            b.setAttribute("aria-pressed", b === e.target);
+          });
+          play();
+        };
+      });
+      $("play").onclick = play;
+      reset();
+    </script>
+  </body>
+</html>
