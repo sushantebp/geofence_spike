@@ -23,8 +23,44 @@ final LocalNotificationService _notificationService =
 
 Future<Position> getCurrentGeofencePosition() {
   return Geolocator.getCurrentPosition(
-    locationSettings: const LocationSettings(timeLimit: _locationTimeout),
+    locationSettings: Platform.isIOS
+        ? AppleSettings(
+            timeLimit: _locationTimeout,
+            allowBackgroundLocationUpdates: true,
+          )
+        : const LocationSettings(timeLimit: _locationTimeout),
   );
+}
+
+Position _positionFromTriggerLocation(Location location, DateTime? timestamp) =>
+    Position(
+      latitude: location.latitude,
+      longitude: location.longitude,
+      timestamp: timestamp ?? DateTime.now(),
+      accuracy: 0,
+      altitude: 0,
+      altitudeAccuracy: 0,
+      heading: 0,
+      headingAccuracy: 0,
+      speed: 0,
+      speedAccuracy: 0,
+    );
+
+bool _isOutsideTriggeredGeofence(
+  Position position,
+  GeofenceCallbackParams params,
+) {
+  final oldGeofence = params.geofences
+      .where((geofence) => geofence.id == movingGeofenceId)
+      .firstOrNull;
+  if (oldGeofence == null) return false;
+  final distance = Geolocator.distanceBetween(
+    oldGeofence.location.latitude,
+    oldGeofence.location.longitude,
+    position.latitude,
+    position.longitude,
+  );
+  return distance > oldGeofence.radiusMeters;
 }
 
 Future<void> registerMovingGeofence(Position position) async {
@@ -226,41 +262,6 @@ Future<void> geofenceCallback(GeofenceCallbackParams params) async {
     return;
   }
 
-  try {
-    await logGeofenceDiagnostic(
-      'Native geofence manager initialization started',
-    );
-    await NativeGeofenceManager.instance.initialize();
-    await logGeofenceDiagnostic('Native geofence manager initialized');
-  } catch (error) {
-    await logGeofenceDiagnostic(
-      'Native geofence manager initialization failed',
-      error: error.toString(),
-    );
-  }
-
-  try {
-    await logGeofenceDiagnostic('Notification service initialization started');
-    await _notificationService.init();
-    await logGeofenceDiagnostic('Notification service initialized');
-  } catch (error) {
-    await logGeofenceDiagnostic(
-      'Notification service initialization failed',
-      error: error.toString(),
-    );
-  }
-
-  try {
-    await logGeofenceDiagnostic('Existing webhook retry started');
-    final result = await retryPendingWebhookUpload();
-    await logGeofenceDiagnostic('Existing webhook retry result: $result');
-  } catch (error) {
-    await logGeofenceDiagnostic(
-      'Existing webhook retry failed',
-      error: error.toString(),
-    );
-  }
-
   Position? position;
   try {
     await logGeofenceDiagnostic('Location lookup started');
@@ -271,9 +272,62 @@ Future<void> geofenceCallback(GeofenceCallbackParams params) async {
       'Location lookup failed',
       error: error.toString(),
     );
+    final triggerLocation = params.location;
+    if (triggerLocation != null) {
+      position = _positionFromTriggerLocation(
+        triggerLocation,
+        params.triggeredAt,
+      );
+      await logGeofenceDiagnostic(
+        'Using triggering location fallback',
+        position: position,
+      );
+    } else {
+      try {
+        await logGeofenceDiagnostic('Last known location lookup started');
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        if (lastKnown != null &&
+            _isOutsideTriggeredGeofence(lastKnown, params)) {
+          position = lastKnown;
+          await logGeofenceDiagnostic(
+            'Using last known location outside old geofence',
+            position: position,
+          );
+        } else {
+          await logGeofenceDiagnostic(
+            'Last known location unavailable or inside old geofence; skipped',
+            position: lastKnown,
+          );
+        }
+      } catch (fallbackError) {
+        await logGeofenceDiagnostic(
+          'Last known location lookup failed',
+          error: fallbackError.toString(),
+        );
+      }
+    }
   }
 
   if (position != null) {
+    try {
+      await logGeofenceDiagnostic(
+        'Geofence registration started',
+        position: position,
+      );
+      await NativeGeofenceManager.instance.initialize();
+      await registerMovingGeofence(position);
+      await logGeofenceDiagnostic(
+        'Geofence registration succeeded',
+        position: position,
+      );
+    } catch (error) {
+      await logGeofenceDiagnostic(
+        'Geofence registration failed',
+        error: error.toString(),
+        position: position,
+      );
+    }
+
     try {
       await logGeofenceDiagnostic(
         'Pending payload save started',
@@ -289,30 +343,15 @@ Future<void> geofenceCallback(GeofenceCallbackParams params) async {
         position: position,
       );
     }
-
-    try {
-      await logGeofenceDiagnostic(
-        'Geofence registration started',
-        position: position,
-      );
-      await registerMovingGeofence(position);
-      await logGeofenceDiagnostic(
-        'Geofence registration succeeded',
-        position: position,
-      );
-    } catch (error) {
-      await logGeofenceDiagnostic(
-        'Geofence registration failed',
-        error: error.toString(),
-        position: position,
-      );
-    }
   } else {
     await logGeofenceDiagnostic('Pending payload save skipped: no location');
     await logGeofenceDiagnostic('Geofence registration skipped: no location');
   }
 
   try {
+    await logGeofenceDiagnostic('Notification service initialization started');
+    await _notificationService.init();
+    await logGeofenceDiagnostic('Notification service initialized');
     await logGeofenceDiagnostic('Notification send started');
     await _notificationService.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(2147483647),

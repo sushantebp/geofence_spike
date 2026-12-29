@@ -115,6 +115,15 @@ class _GeofencePageState extends State<GeofencePage>
     try {
       if (!await wasGeofenceTrackingStarted()) return;
 
+      final geofences = await NativeGeofenceManager.instance
+          .getRegisteredGeofences();
+      if (geofences.any((geofence) => geofence.id == movingGeofenceId)) {
+        await saveGeofenceLog(
+          error: 'Geofence restore skipped: moving geofence is already registered.',
+        );
+        return;
+      }
+
       final locationPermission = await Geolocator.checkPermission();
       final backgroundPermission = await Permission.locationAlways.status;
       final hasForegroundPermission =

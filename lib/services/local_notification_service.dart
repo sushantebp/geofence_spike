@@ -26,7 +26,7 @@ class LocalNotificationService implements NotificationService {
 
   Future<void> _initialize() async {
     const settings = InitializationSettings(
-      android: AndroidInitializationSettings('launch_background'),
+      android: AndroidInitializationSettings('ic_notification'),
       iOS: DarwinInitializationSettings(
         requestAlertPermission: false,
         requestBadgePermission: false,
@@ -63,7 +63,7 @@ class LocalNotificationService implements NotificationService {
           channelDescription: 'Notifications for geofence events.',
           importance: Importance.high,
           priority: Priority.high,
-          icon: 'launch_background',
+          icon: 'ic_notification',
         ),
         iOS: DarwinNotificationDetails(
           presentAlert: true,
