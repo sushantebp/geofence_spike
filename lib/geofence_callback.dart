@@ -14,6 +14,7 @@ import 'services/local_notification_service.dart';
 const String movingGeofenceId = 'moving-exit-geofence';
 const String _geofenceLogsKey = 'geofence_activity_logs';
 const String _pendingWebhookPayloadKey = 'geofence_pending_webhook_payload';
+const String _geofenceTrackingStartedKey = 'geofence_tracking_started';
 const Duration _locationTimeout = Duration(seconds: 5);
 const Duration _webhookTimeout = Duration(seconds: 4);
 
@@ -51,8 +52,9 @@ Future<void> saveGeofenceLog({Position? position, String? error}) async {
     ...?_positionLogFields(position),
     ...?_errorLogField(error),
   };
-  final preferences = SharedPreferencesAsync();
-  final logs = await preferences.getStringList(_geofenceLogsKey) ?? <String>[];
+  final SharedPreferencesAsync preferences = SharedPreferencesAsync();
+  final List<String> logs =
+      await preferences.getStringList(_geofenceLogsKey) ?? <String>[];
   logs.insert(0, jsonEncode(entry));
   await preferences.setStringList(_geofenceLogsKey, logs);
 }
@@ -76,14 +78,14 @@ Future<void> savePendingWebhookPayload(Map<String, Object?> payload) async {
   );
 }
 
-Future<void> retryPendingWebhookUpload() async {
+Future<String> retryPendingWebhookUpload() async {
   Map<String, dynamic>? payload;
   try {
-    final preferences = SharedPreferencesAsync();
+    final SharedPreferencesAsync preferences = SharedPreferencesAsync();
     final encodedPayload = await preferences.getString(
       _pendingWebhookPayloadKey,
     );
-    if (encodedPayload == null) return;
+    if (encodedPayload == null) return 'no pending payload';
 
     payload = jsonDecode(encodedPayload) as Map<String, dynamic>;
     final response = await http
@@ -102,12 +104,14 @@ Future<void> retryPendingWebhookUpload() async {
       await preferences.remove(_pendingWebhookPayloadKey);
     }
     await _trySaveWebhookResult(payload, result: 'sent');
+    return 'sent';
   } catch (error) {
     await _trySaveWebhookResult(
       payload,
       result: 'error',
       error: 'Webhook upload failed: $error',
     );
+    return 'error: $error';
   }
 }
 
@@ -171,26 +175,166 @@ Future<List<String>> loadGeofenceLogs() async {
       <String>[];
 }
 
+Future<bool> wasGeofenceTrackingStarted() async {
+  return await SharedPreferencesAsync().getBool(_geofenceTrackingStartedKey) ??
+      false;
+}
+
+Future<void> saveGeofenceTrackingStarted(bool started) async {
+  await SharedPreferencesAsync().setBool(_geofenceTrackingStartedKey, started);
+}
+
+Future<void> logGeofenceDiagnostic(
+  String message, {
+  String? eventType,
+  String? error,
+  Position? position,
+}) async {
+  final locationDetails = position == null
+      ? ''
+      : ' lat=${position.latitude} lng=${position.longitude} accuracy=${position.accuracy}';
+  debugPrint(
+    '[Geofence diagnostic] $message$locationDetails${error == null ? '' : ': $error'}',
+  );
+  final entry = <String, Object?>{
+    'time': DateTime.now().toUtc().toIso8601String(),
+    'diagnostic': message,
+    ...?_eventTypeLogField(eventType),
+    ...?_positionLogFields(position),
+    ...?_errorLogField(error),
+  };
+  try {
+    final preferences = SharedPreferencesAsync();
+    final logs =
+        await preferences.getStringList(_geofenceLogsKey) ?? <String>[];
+    logs.insert(0, jsonEncode(entry));
+    await preferences.setStringList(_geofenceLogsKey, logs);
+  } catch (logError) {
+    debugPrint('[Geofence diagnostic] Could not persist log: $logError');
+  }
+}
+
+Map<String, Object?>? _eventTypeLogField(String? eventType) =>
+    eventType == null ? null : {'eventType': eventType};
+
 @pragma('vm:entry-point')
 Future<void> geofenceCallback(GeofenceCallbackParams params) async {
-  if (params.event != GeofenceEvent.exit) return;
+  await logGeofenceDiagnostic('Callback entered', eventType: params.event.name);
+  await logGeofenceDiagnostic('Event type: ${params.event.name}');
+  if (params.event != GeofenceEvent.exit) {
+    await logGeofenceDiagnostic('Callback skipped: event is not exit');
+    return;
+  }
 
   try {
+    await logGeofenceDiagnostic(
+      'Native geofence manager initialization started',
+    );
     await NativeGeofenceManager.instance.initialize();
-    await _notificationService.init();
+    await logGeofenceDiagnostic('Native geofence manager initialized');
+  } catch (error) {
+    await logGeofenceDiagnostic(
+      'Native geofence manager initialization failed',
+      error: error.toString(),
+    );
+  }
 
-    await retryPendingWebhookUpload();
-    final position = await getCurrentGeofencePosition();
-    final payload = createLocationWebhookPayload(position, source: 'exit');
-    await savePendingWebhookPayload(payload);
-    await registerMovingGeofence(position);
-    await retryPendingWebhookUpload();
+  try {
+    await logGeofenceDiagnostic('Notification service initialization started');
+    await _notificationService.init();
+    await logGeofenceDiagnostic('Notification service initialized');
+  } catch (error) {
+    await logGeofenceDiagnostic(
+      'Notification service initialization failed',
+      error: error.toString(),
+    );
+  }
+
+  try {
+    await logGeofenceDiagnostic('Existing webhook retry started');
+    final result = await retryPendingWebhookUpload();
+    await logGeofenceDiagnostic('Existing webhook retry result: $result');
+  } catch (error) {
+    await logGeofenceDiagnostic(
+      'Existing webhook retry failed',
+      error: error.toString(),
+    );
+  }
+
+  Position? position;
+  try {
+    await logGeofenceDiagnostic('Location lookup started');
+    position = await getCurrentGeofencePosition();
+    await logGeofenceDiagnostic('Location obtained', position: position);
+  } catch (error) {
+    await logGeofenceDiagnostic(
+      'Location lookup failed',
+      error: error.toString(),
+    );
+  }
+
+  if (position != null) {
+    try {
+      await logGeofenceDiagnostic(
+        'Pending payload save started',
+        position: position,
+      );
+      final payload = createLocationWebhookPayload(position, source: 'exit');
+      await savePendingWebhookPayload(payload);
+      await logGeofenceDiagnostic('Pending payload saved', position: position);
+    } catch (error) {
+      await logGeofenceDiagnostic(
+        'Pending payload save failed',
+        error: error.toString(),
+        position: position,
+      );
+    }
+
+    try {
+      await logGeofenceDiagnostic(
+        'Geofence registration started',
+        position: position,
+      );
+      await registerMovingGeofence(position);
+      await logGeofenceDiagnostic(
+        'Geofence registration succeeded',
+        position: position,
+      );
+    } catch (error) {
+      await logGeofenceDiagnostic(
+        'Geofence registration failed',
+        error: error.toString(),
+        position: position,
+      );
+    }
+  } else {
+    await logGeofenceDiagnostic('Pending payload save skipped: no location');
+    await logGeofenceDiagnostic('Geofence registration skipped: no location');
+  }
+
+  try {
+    await logGeofenceDiagnostic('Notification send started');
     await _notificationService.show(
       id: DateTime.now().millisecondsSinceEpoch.remainder(2147483647),
-      title: 'Geofence moved',
-      body: 'A new 500 m exit geofence was set around your current location.',
+      title: 'Geofence exit detected',
+      body: 'The device exited the 500 m geofence.',
     );
+    await logGeofenceDiagnostic('Notification sent');
   } catch (error) {
-    await saveGeofenceLog(error: error.toString());
+    await logGeofenceDiagnostic(
+      'Notification send failed',
+      error: error.toString(),
+    );
+  }
+
+  try {
+    await logGeofenceDiagnostic('Webhook upload started');
+    final result = await retryPendingWebhookUpload();
+    await logGeofenceDiagnostic('Webhook upload result: $result');
+  } catch (error) {
+    await logGeofenceDiagnostic(
+      'Webhook upload failed',
+      error: error.toString(),
+    );
   }
 }

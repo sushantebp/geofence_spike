@@ -45,27 +45,47 @@ class _GeofencePageState extends State<GeofencePage>
   bool _isStarting = false;
   bool _canOpenAppSettings = false;
   String? _message;
+  String? _locationAccuracyWarning;
   List<String> _logs = const [];
   List<String> _permissionStatuses = const [];
   Future<void>? _pendingWebhookRetry;
+  Future<void>? _geofenceRestore;
+  StreamSubscription<Position>? _distanceSubscription;
+  bool _isAppResumed = true;
+  bool _locationServicesEnabled = false;
+  String _locationServicesStatus = 'Checking…';
+  String _foregroundLocationStatus = 'Checking…';
+  String _backgroundLocationStatus = 'Checking…';
+  String _accuracyStatus = 'Checking…';
+  List<ActiveGeofence> _registeredGeofences = const [];
+  String? _registeredGeofencesError;
+  Position? _distancePosition;
+  String? _distanceStreamError;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_retryPendingWebhook());
+    unawaited(_refreshDiagnosticsAfterRestore());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_distanceSubscription?.cancel());
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _isAppResumed = true;
       unawaited(_retryPendingWebhook());
+      unawaited(_refreshDiagnosticsAfterRestore());
+    } else if (state == AppLifecycleState.paused) {
+      _isAppResumed = false;
+      unawaited(_stopDistanceTracking());
     }
   }
 
@@ -85,12 +105,189 @@ class _GeofencePageState extends State<GeofencePage>
     await _loadLogs();
   }
 
+  Future<void> _restoreGeofenceIfNeeded() {
+    return _geofenceRestore ??= _performGeofenceRestore().whenComplete(
+      () => _geofenceRestore = null,
+    );
+  }
+
+  Future<void> _performGeofenceRestore() async {
+    try {
+      if (!await wasGeofenceTrackingStarted()) return;
+
+      final locationPermission = await Geolocator.checkPermission();
+      final backgroundPermission = await Permission.locationAlways.status;
+      final hasForegroundPermission =
+          locationPermission == LocationPermission.whileInUse ||
+          locationPermission == LocationPermission.always;
+      if (!hasForegroundPermission || !backgroundPermission.isGranted) return;
+
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw StateError('Location Services are turned off.');
+      }
+      final position = await getCurrentGeofencePosition();
+      await registerMovingGeofence(position);
+      await saveGeofenceLog(position: position);
+    } catch (error) {
+      await saveGeofenceLog(error: 'Could not restore geofence: $error');
+    }
+    await _loadLogs();
+  }
+
+  Future<void> _refreshDiagnosticsAfterRestore() async {
+    await _refreshDiagnosticStatus();
+    await _restoreGeofenceIfNeeded();
+    await _refreshDiagnosticStatus();
+  }
+
+  Future<void> _refreshDiagnosticStatus() async {
+    try {
+      final foreground = await Permission.locationWhenInUse.status;
+      final background = await Permission.locationAlways.status;
+      if (mounted) {
+        setState(() {
+          _foregroundLocationStatus = foreground.toString();
+          _backgroundLocationStatus = background.toString();
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _foregroundLocationStatus = 'Unavailable: $error';
+          _backgroundLocationStatus = 'Unavailable: $error';
+        });
+      }
+    }
+
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (mounted) {
+        setState(() {
+          _locationServicesEnabled = enabled;
+          _locationServicesStatus = enabled ? 'On' : 'Off';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _locationServicesEnabled = false;
+          _locationServicesStatus = 'Unavailable: $error';
+        });
+      }
+      _distanceStreamError = 'Could not check location services: $error';
+    }
+
+    try {
+      final accuracy = await Geolocator.getLocationAccuracy();
+      if (mounted) {
+        setState(() {
+          _accuracyStatus = switch (accuracy) {
+            LocationAccuracyStatus.precise => 'Precise',
+            LocationAccuracyStatus.reduced => 'Approximate',
+            LocationAccuracyStatus.unknown => 'Unknown',
+          };
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _accuracyStatus = 'Unavailable: $error');
+    }
+
+    try {
+      final geofences = await NativeGeofenceManager.instance
+          .getRegisteredGeofences();
+      await logGeofenceDiagnostic(
+        'getRegisteredGeofences returned ${geofences.length} active: $geofences',
+      );
+      if (mounted) {
+        setState(() {
+          _registeredGeofences = geofences;
+          _registeredGeofencesError = null;
+        });
+      }
+    } catch (error) {
+      await logGeofenceDiagnostic(
+        'getRegisteredGeofences failed',
+        error: error.toString(),
+      );
+      if (mounted) {
+        setState(() {
+          _registeredGeofences = const [];
+          _registeredGeofencesError = error.toString();
+        });
+      }
+    }
+    _syncDistanceTracking();
+  }
+
+  ActiveGeofence? get _movingGeofence {
+    for (final geofence in _registeredGeofences) {
+      if (geofence.id == movingGeofenceId) return geofence;
+    }
+    return null;
+  }
+
+  double? get _distanceFromCircleCenter {
+    final geofence = _movingGeofence;
+    final position = _distancePosition;
+    if (geofence == null || position == null) return null;
+    return Geolocator.distanceBetween(
+      position.latitude,
+      position.longitude,
+      geofence.location.latitude,
+      geofence.location.longitude,
+    );
+  }
+
+  void _syncDistanceTracking() {
+    final foregroundGranted =
+        _foregroundLocationStatus == PermissionStatus.granted.toString() ||
+        _foregroundLocationStatus == PermissionStatus.limited.toString();
+    final shouldTrack =
+        _isAppResumed &&
+        foregroundGranted &&
+        _locationServicesEnabled &&
+        _movingGeofence != null;
+    if (!shouldTrack) {
+      unawaited(_stopDistanceTracking());
+      return;
+    }
+    if (_distanceSubscription != null) return;
+
+    _distanceSubscription =
+        Geolocator.getPositionStream(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            distanceFilter: 25,
+          ),
+        ).listen(
+          (position) {
+            if (!mounted) return;
+            setState(() {
+              _distancePosition = position;
+              _distanceStreamError = null;
+            });
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (mounted) {
+              setState(() => _distanceStreamError = error.toString());
+            }
+          },
+        );
+  }
+
+  Future<void> _stopDistanceTracking() async {
+    final subscription = _distanceSubscription;
+    _distanceSubscription = null;
+    if (subscription != null) await subscription.cancel();
+  }
+
   Future<void> _startGeofence() async {
     if (_isStarting) return;
     setState(() {
       _isStarting = true;
       _canOpenAppSettings = false;
       _message = null;
+      _locationAccuracyWarning = null;
       _permissionStatuses = const [];
     });
 
@@ -148,10 +345,52 @@ class _GeofencePageState extends State<GeofencePage>
         return;
       }
 
+      final accuracy = await Geolocator.getLocationAccuracy();
+      if (accuracy != LocationAccuracyStatus.precise && mounted) {
+        setState(() {
+          _locationAccuracyWarning =
+              'Precise location is off. Geofence alerts may be less accurate.';
+        });
+      }
+
       final alwaysBefore = await Permission.locationAlways.status;
       _logPermissionStatus('locationAlways before request', alwaysBefore);
-      final always = await Permission.locationAlways.request();
-      _logPermissionStatus('locationAlways after request', always);
+      PermissionStatus always = alwaysBefore;
+      if (!alwaysBefore.isGranted) {
+        if (!mounted) return;
+        final shouldRequestAlways = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Allow background location?'),
+            content: const Text(
+              'Location is used to send nearby High alerts even when the app is closed.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Not now'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Continue'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (shouldRequestAlways != true) {
+          const message =
+              'Background location is needed for alerts when the app is closed.';
+          await saveGeofenceLog(error: message);
+          await _loadLogs();
+          _setMessage(message);
+          return;
+        }
+        always = await Permission.locationAlways.request();
+        _logPermissionStatus('locationAlways after request', always);
+      } else {
+        _logPermissionStatus('locationAlways current', always);
+      }
       if (!always.isGranted) {
         const message =
             'Always allow location access to receive geofence alerts in the background.';
@@ -199,14 +438,17 @@ class _GeofencePageState extends State<GeofencePage>
       final payload = createLocationWebhookPayload(position, source: 'start');
       await savePendingWebhookPayload(payload);
       await registerMovingGeofence(position);
+      await saveGeofenceTrackingStarted(true);
       await retryPendingWebhookUpload();
       await _loadLogs();
+      await _refreshDiagnosticStatus();
       if (notificationGranted) {
         _setMessage('Geofence started. Leave the 500 m area to move it.');
       }
     } catch (error) {
       await saveGeofenceLog(error: error.toString());
       await _loadLogs();
+      await _refreshDiagnosticStatus();
       _setMessage('Could not start the geofence: $error');
     } finally {
       if (mounted) setState(() => _isStarting = false);
@@ -253,11 +495,19 @@ class _GeofencePageState extends State<GeofencePage>
               const SizedBox(height: 12),
               Text(_message!),
             ],
+            if (_locationAccuracyWarning != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _locationAccuracyWarning!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
             if (_permissionStatuses.isNotEmpty) ...[
               const SizedBox(height: 8),
               for (final status in _permissionStatuses)
                 Text(status, style: Theme.of(context).textTheme.bodySmall),
             ],
+            _buildLocationStatusPanel(),
             if (_canOpenAppSettings) ...[
               const SizedBox(height: 8),
               OutlinedButton(
@@ -281,13 +531,19 @@ class _GeofencePageState extends State<GeofencePage>
                         final time = DateTime.parse(entry['time'] as String)
                             .toLocal();
                         final error = entry['error'] as String?;
+                        final diagnostic = entry['diagnostic'] as String?;
+                        final eventType = entry['eventType'] as String?;
                         final age = _formatAge(DateTime.now().difference(time));
-                        final locationDetails = error == null
-                            ? _locationDetails(entry, entries, index)
-                            : 'Error: $error';
+                        final locationDetails = error != null
+                            ? 'Error: $error'
+                            : diagnostic ??
+                                  (entry['latitude'] is num
+                                      ? _locationDetails(entry, entries, index)
+                                      : 'Activity recorded');
                         final source = entry['source'] as String?;
                         final webhookResult = entry['webhookResult'] as String?;
                         final details = [
+                          if (eventType != null) 'Event: $eventType',
                           if (source != null) 'Source: $source',
                           locationDetails,
                           if (webhookResult != null) 'Webhook: $webhookResult',
@@ -299,6 +555,54 @@ class _GeofencePageState extends State<GeofencePage>
                       },
                     ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocationStatusPanel() {
+    final movingGeofence = _movingGeofence;
+    final distance = _distanceFromCircleCenter;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Location diagnostics',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            Text('Location permission: $_foregroundLocationStatus'),
+            Text('Always permission: $_backgroundLocationStatus'),
+            Text('Accuracy: $_accuracyStatus'),
+            Text('Location Services: $_locationServicesStatus'),
+            Text(
+              'getRegisteredGeofences(): ${_registeredGeofencesError ?? _registeredGeofences}',
+            ),
+            if (_registeredGeofences.isEmpty &&
+                _registeredGeofencesError == null)
+              const Text('Circle: not registered'),
+            for (final geofence in _registeredGeofences)
+              Text(
+                '${geofence.id}: center ${geofence.location.latitude.toStringAsFixed(6)}, ${geofence.location.longitude.toStringAsFixed(6)}; radius ${geofence.radiusMeters.toStringAsFixed(0)} m',
+              ),
+            if (movingGeofence != null)
+              Text(
+                'Circle center: ${movingGeofence.location.latitude.toStringAsFixed(6)}, ${movingGeofence.location.longitude.toStringAsFixed(6)}',
+              ),
+            if (movingGeofence != null)
+              Text(
+                'Circle radius: ${movingGeofence.radiusMeters.toStringAsFixed(0)} m',
+              ),
+            if (movingGeofence != null)
+              Text(
+                'Distance from circle center: ${distance == null ? 'Waiting for location…' : _formatDistance(distance)}',
+              ),
+            if (_distanceStreamError != null)
+              Text('Distance update error: $_distanceStreamError'),
           ],
         ),
       ),
