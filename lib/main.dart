@@ -125,11 +125,13 @@ class _GeofencePageState extends State<GeofencePage>
       }
 
       final locationPermission = await Geolocator.checkPermission();
-      final backgroundPermission = await Permission.locationAlways.status;
       final hasForegroundPermission =
           locationPermission == LocationPermission.whileInUse ||
           locationPermission == LocationPermission.always;
-      if (!hasForegroundPermission || !backgroundPermission.isGranted) return;
+      final hasBackgroundPermission = Platform.isIOS
+          ? locationPermission == LocationPermission.always
+          : (await Permission.locationAlways.status).isGranted;
+      if (!hasForegroundPermission || !hasBackgroundPermission) return;
 
       if (!await Geolocator.isLocationServiceEnabled()) {
         throw StateError('Location Services are turned off.');
@@ -151,13 +153,25 @@ class _GeofencePageState extends State<GeofencePage>
 
   Future<void> _refreshDiagnosticStatus() async {
     try {
-      final foreground = await Permission.locationWhenInUse.status;
-      final background = await Permission.locationAlways.status;
-      if (mounted) {
-        setState(() {
-          _foregroundLocationStatus = foreground.toString();
-          _backgroundLocationStatus = background.toString();
-        });
+      if (Platform.isIOS) {
+        final permission = await Geolocator.checkPermission();
+        if (mounted) {
+          setState(() {
+            _foregroundLocationStatus = permission.name;
+            _backgroundLocationStatus = permission == LocationPermission.always
+                ? 'granted (always)'
+                : permission.name;
+          });
+        }
+      } else {
+        final foreground = await Permission.locationWhenInUse.status;
+        final background = await Permission.locationAlways.status;
+        if (mounted) {
+          setState(() {
+            _foregroundLocationStatus = foreground.toString();
+            _backgroundLocationStatus = background.toString();
+          });
+        }
       }
     } catch (error) {
       if (mounted) {
@@ -362,10 +376,20 @@ class _GeofencePageState extends State<GeofencePage>
         });
       }
 
-      final alwaysBefore = await Permission.locationAlways.status;
-      _logPermissionStatus('locationAlways before request', alwaysBefore);
-      PermissionStatus always = alwaysBefore;
-      if (!alwaysBefore.isGranted) {
+      bool hasAlwaysPermission;
+      if (Platform.isIOS) {
+        final permission = await Geolocator.checkPermission();
+        _recordPermissionStatus(
+          'locationAlways before request',
+          permission.name,
+        );
+        hasAlwaysPermission = permission == LocationPermission.always;
+      } else {
+        final permission = await Permission.locationAlways.status;
+        _logPermissionStatus('locationAlways before request', permission);
+        hasAlwaysPermission = permission.isGranted;
+      }
+      if (!hasAlwaysPermission) {
         if (!mounted) return;
         final shouldRequestAlways = await showDialog<bool>(
           context: context,
@@ -395,12 +419,22 @@ class _GeofencePageState extends State<GeofencePage>
           _setMessage(message);
           return;
         }
-        always = await Permission.locationAlways.request();
-        _logPermissionStatus('locationAlways after request', always);
-      } else {
-        _logPermissionStatus('locationAlways current', always);
+        if (Platform.isIOS) {
+          final requested = await Permission.locationAlways.request();
+          _logPermissionStatus('locationAlways request result', requested);
+          final permission = await Geolocator.checkPermission();
+          _recordPermissionStatus(
+            'locationAlways after request',
+            permission.name,
+          );
+          hasAlwaysPermission = permission == LocationPermission.always;
+        } else {
+          final requested = await Permission.locationAlways.request();
+          _logPermissionStatus('locationAlways after request', requested);
+          hasAlwaysPermission = requested.isGranted;
+        }
       }
-      if (!always.isGranted) {
+      if (!hasAlwaysPermission) {
         const message =
             'Always allow location access to receive geofence alerts in the background.';
         await saveGeofenceLog(error: message);
