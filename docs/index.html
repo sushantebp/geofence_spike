@@ -2,26 +2,30 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Moving geofence workflow</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Geofencing, visually</title>
     <style>
       :root {
-        --bg: #f2f6f6;
-        --fg: #13302e;
+        --bg: #fafafa;
+        --fg: #17201f;
+        --mut: #6b7775;
         --card: #fff;
-        --a: #0f766e;
-        --bad: #b91c1c;
-        --on: #d5f1ec;
+        --line: #e4e9e8;
+        --a: #0d9488;
+        --w: #d97706;
+        --bad: #dc2626;
       }
       @media (prefers-color-scheme: dark) {
         :root {
           color-scheme: dark;
-          --bg: #0f1e1d;
-          --fg: #ddefec;
-          --card: #172b29;
-          --a: #4fd1c0;
-          --bad: #fca5a5;
-          --on: #1f4a44;
+          --bg: #0f1414;
+          --fg: #e8efee;
+          --mut: #8fa09d;
+          --card: #171e1e;
+          --line: #263231;
+          --a: #2dd4bf;
+          --w: #fbbf24;
+          --bad: #f87171;
         }
       }
       body {
@@ -29,84 +33,255 @@
         background: var(--bg);
         color: var(--fg);
         font:
-          16px/1.5 system-ui,
+          15px/1.5 system-ui,
           sans-serif;
       }
       main {
-        max-width: 640px;
+        max-width: 720px;
         margin: auto;
-        padding: 20px 16px;
+        padding: 24px 16px;
       }
       h1 {
-        font-size: 1.6rem;
-        margin: 0 0 12px;
+        font-size: clamp(1.6rem, 6vw, 2.4rem);
+        letter-spacing: -0.02em;
+        margin: 0;
+        text-align: center;
       }
-      .row {
+      h2 {
+        font-size: 1rem;
+        margin: 48px 0 14px;
+      }
+      p {
+        color: var(--mut);
+        text-align: center;
+        margin: 6px 0 16px;
+      }
+      .bar {
         display: flex;
+        gap: 6px;
+        justify-content: center;
         flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 8px;
+        margin: 8px 0;
       }
       button {
         font: inherit;
-        padding: 8px 14px;
-        border-radius: 8px;
-        border: 1px solid var(--a);
-        background: var(--card);
         color: var(--fg);
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        padding: 6px 14px;
         cursor: pointer;
       }
       button[aria-pressed="true"] {
-        background: var(--a);
+        background: var(--fg);
         color: var(--bg);
       }
-      svg {
-        width: 100%;
+      .box,
+      svg.stage {
         background: var(--card);
-        border-radius: 12px;
-        margin: 8px 0;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+      }
+      svg.stage {
+        width: 100%;
       }
       svg text {
-        fill: var(--fg);
-        font-size: 13px;
+        fill: var(--mut);
+        font: 12px system-ui;
+        text-anchor: middle;
       }
-      .ring {
-        fill: none;
-        stroke: var(--a);
-        stroke-width: 2;
-        stroke-dasharray: 6 5;
+      .g {
         transition:
-          cx 1s,
-          opacity 0.5s;
+          transform 1.2s ease,
+          opacity 0.4s;
       }
-      #dot {
+      .s1 #me,
+      .s2 #me,
+      .s3 #me,
+      .s4 #me {
+        transform: translateX(90px);
+      }
+      #ripple {
+        opacity: 0;
+      }
+      .s1 #ripple {
+        animation: rip 1.2s 2;
+      }
+      @keyframes rip {
+        from {
+          opacity: 1;
+          r: 8px;
+        }
+        to {
+          opacity: 0;
+          r: 34px;
+        }
+      }
+      #screen {
+        fill: var(--line);
+        transition: fill 0.4s;
+      }
+      .s2 #screen,
+      .s3 #screen,
+      .s4 #screen {
         fill: var(--a);
-        transition: cx 1.5s linear;
       }
-      ol {
-        padding: 0;
-        list-style: none;
+      .s3 #fence,
+      .s4 #fence {
+        transform: translateX(90px);
       }
-      li {
-        background: var(--card);
-        border-left: 4px solid transparent;
-        padding: 8px 12px;
-        margin: 6px 0;
-        border-radius: 6px;
-        opacity: 0.45;
-        transition: 0.4s;
+      #pkt {
+        opacity: 0;
       }
-      li.on {
-        opacity: 1;
-        background: var(--on);
+      .s4 #pkt {
+        animation: pkt 1.4s infinite;
+      }
+      @keyframes pkt {
+        0% {
+          opacity: 1;
+          transform: translate(0, 0);
+        }
+        100% {
+          opacity: 1;
+          transform: translate(0, 92px);
+        }
+      }
+      .blocked #screen {
+        fill: var(--bad) !important;
+      }
+      .blocked #fence,
+      .blocked #pkt {
+        display: none;
+      }
+      .dots {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 4px;
+        margin-top: 10px;
+      }
+      .dots span {
+        border-top: 3px solid var(--line);
+        padding-top: 6px;
+        font-size: 12px;
+        text-align: center;
+        color: var(--mut);
+      }
+      .dots .on {
         border-color: var(--a);
+        color: var(--fg);
       }
-      li.stop {
-        border-color: var(--bad);
-        color: var(--bad);
+      .dots small {
+        display: none;
+        overflow-wrap: anywhere;
+      }
+      .dev .dots small {
+        display: block;
+      }
+      #say {
+        color: var(--fg);
+        min-height: 2.8em;
+        margin-top: 12px;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 10px;
+      }
+      .box {
+        padding: 14px;
+        text-align: center;
+      }
+      .tiles button {
+        border-radius: 18px;
+        padding: 14px;
+      }
+      .ph {
+        width: 40px;
+        height: 68px;
+        border: 3px solid currentColor;
+        border-radius: 10px;
+        margin: 0 auto 8px;
+        display: grid;
+        place-items: center;
+        font-size: 18px;
+      }
+      .pulse {
+        animation: pl 1.8s ease-in-out infinite;
+      }
+      @keyframes pl {
+        50% {
+          transform: scale(1.25);
+          opacity: 0.6;
+        }
+      }
+      .pipe {
+        display: flex;
+        align-items: center;
+        text-align: center;
+        font-size: 12px;
+      }
+      .pipe div {
+        flex: 0 0 auto;
+        width: 74px;
+      }
+      .pipe b {
+        display: block;
+        font-size: 28px;
+        font-weight: 400;
+      }
+      .pipe i {
+        flex: 1;
+        height: 2px;
+        background: var(--line);
+        position: relative;
+      }
+      .pipe i::after {
+        content: "";
+        position: absolute;
+        top: -3px;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--a);
+        animation: run 1.6s linear infinite;
+      }
+      @keyframes run {
+        from {
+          left: 0;
+        }
+        to {
+          left: calc(100% - 8px);
+        }
+      }
+      @media (max-width: 520px) {
+        .pipe {
+          flex-direction: column;
+        }
+        .pipe i {
+          flex: none;
+          width: 2px;
+          height: 28px;
+        }
+        .pipe i::after {
+          left: -3px;
+          animation-name: runv;
+        }
+      }
+      @keyframes runv {
+        from {
+          top: 0;
+        }
+        to {
+          top: 20px;
+        }
+      }
+      details {
+        border-bottom: 1px solid var(--line);
+        padding: 8px 0;
       }
       @media (prefers-reduced-motion: reduce) {
         * {
+          animation: none !important;
           transition: none !important;
         }
       }
@@ -114,123 +289,234 @@
   </head>
   <body>
     <main>
-      <h1>What happens when you leave the circle</h1>
-      <div class="row" id="os">
-        <button data-v="android" aria-pressed="true">Android</button
-        ><button data-v="ios">iOS</button>
-      </div>
-      <div class="row" id="state">
-        <button data-v="bg" aria-pressed="true">Background</button
-        ><button data-v="swipe">Swiped away</button
-        ><button data-v="reboot">Rebooted</button
-        ><button data-v="force">Force stopped</button>
+      <h1>Leave the circle. The phone notices.</h1>
+      <p>How our geofencing works, even when the app is closed.</p>
+      <div class="bar" id="os">
+        <button data-v="a" aria-pressed="true">Android</button
+        ><button data-v="i" aria-pressed="false">iOS</button
+        ><button id="dev" aria-pressed="false">Developer names</button>
       </div>
       <svg
-        viewBox="0 0 400 170"
+        class="stage"
+        id="stage"
+        viewBox="0 0 360 230"
         role="img"
-        aria-label="A phone moving out of a 500 metre circle"
+        aria-label="Animated geofence exit"
       >
-        <circle class="ring" id="old" cx="100" cy="85" r="65" />
-        <circle class="ring" id="new" cx="290" cy="85" r="65" opacity="0" />
-        <circle id="dot" cx="100" cy="85" r="10" />
-        <text x="10" y="20">500 m circle</text>
+        <g class="g" id="fence">
+          <circle
+            cx="100"
+            cy="110"
+            r="68"
+            fill="var(--a)"
+            fill-opacity=".08"
+            stroke="var(--a)"
+            stroke-width="2"
+            stroke-dasharray="6 6"
+          />
+        </g>
+        <g class="g" id="me">
+          <circle cx="100" cy="110" r="10" fill="var(--a)" />
+          <circle
+            id="ripple"
+            cx="100"
+            cy="110"
+            r="8"
+            fill="none"
+            stroke="var(--w)"
+            stroke-width="3"
+          />
+        </g>
+        <rect
+          x="275"
+          y="28"
+          width="50"
+          height="86"
+          rx="10"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="3"
+        />
+        <rect id="screen" x="281" y="36" width="38" height="70" rx="4" />
+        <circle id="pkt" cx="300" cy="96" r="6" fill="var(--w)" />
+        <path
+          d="M280 212h40a14 14 0 000-28 20 20 0 00-38-5 17 17 0 00-2 33z"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        />
+        <text x="100" y="200">500 m circle</text>
+        <text x="300" y="20">App</text>
+        <text x="300" y="227">Server</text>
       </svg>
-      <div class="row"><button id="play">Play</button></div>
-      <ol id="steps" aria-live="polite"></ol>
+      <div class="dots" id="dots"></div>
+      <p id="say" aria-live="polite"></p>
+      <div class="bar">
+        <button id="play">▶ Leave the circle</button
+        ><button id="enter">Enter a circle</button>
+      </div>
+      <h2>Pick an app state</h2>
+      <div class="tiles" id="st"></div>
+      <h2>Under the hood</h2>
+      <div class="box pipe">
+        <div><b>📱</b>Phone OS</div>
+        <i></i>
+        <div><b>🔌</b>Plugin</div>
+        <i></i>
+        <div><b>🎯</b>Flutter</div>
+        <i></i>
+        <div><b>☁️</b>Server</div>
+      </div>
+      <h2>Android and iOS</h2>
+      <div class="tiles">
+        <div class="box">
+          <div class="ph">🤖</div>
+          <b>Android</b><br />GeofencingClient<br />“Allow all the time”<br />⛔
+          Force stop ends it
+        </div>
+        <div class="box">
+          <div class="ph">🍎</div>
+          <b>iOS</b><br />Core Location<br />“Always”<br />⏱️ Short background
+          time
+        </div>
+      </div>
+      <h2>Keep in mind</h2>
+      <div class="tiles">
+        <div class="box">🐢<br />Events can be late</div>
+        <div class="box">🔋<br />Battery savers can block</div>
+        <div class="box">📵<br />Failed uploads retry later</div>
+        <div class="box">
+          🧪<br />Closed app and reboot: not yet verified on real phones
+        </div>
+      </div>
+      <h2>Words</h2>
+      <div id="gl"></div>
     </main>
     <script>
-      var os = "android",
-        state = "bg",
-        timers = [];
-      var $ = function (id) {
-        return document.getElementById(id);
-      };
-      function steps() {
-        var a = os === "android";
-        if (state === "force")
-          return a
-            ? [
-                "You move out of the circle",
-                "Android has stopped the app and cleared its geofences",
-                "No callback and no upload until the user opens the app",
-              ]
-            : [
-                "iOS has no Force stop button",
-                "The closest action is swiping the app away: choose “Swiped away”",
-              ];
-        var first = {
-          bg: "App is in the background",
-          swipe: "App was swiped from recent apps",
-          reboot: a
-            ? "Phone restarted: native_geofence registers the circle again"
-            : "Phone restarted and unlocked: iOS still holds the circle",
-        }[state];
-        return [
-          first,
-          a
-            ? "Android’s GeofencingClient detects the exit"
-            : "iOS’s CLLocationManager detects the exit",
-          a
-            ? "A BroadcastReceiver wakes the plugin"
-            : "iOS wakes or relaunches the app in the background",
-          "native_geofence runs your Dart callback with no screen",
-          "geolocator reads the current location",
-          "A new circle is registered around it",
-          "Location is saved, then sent to the webhook or backend",
-          a
-            ? "Some phone makers’ battery savers can delay or block this"
-            : "Background time is short, so an unfinished upload is retried later",
-        ];
+      const $ = (id) => document.getElementById(id);
+      const S = [
+        [
+          "Inside",
+          "registerGeofence",
+          "You are inside the circle. The phone is watching it.",
+        ],
+        ["Cross", "EXIT event", "You walk out. The operating system notices."],
+        ["Wake", "native_geofence", "The app is woken to run one small task."],
+        [
+          "New circle",
+          "geolocator + createGeofence",
+          "It finds where you are and draws a new circle there.",
+        ],
+        ["Send", "HTTP POST", "Your location goes to the server."],
+      ];
+      const ST = [
+        ["Foreground", "🗺️", "The app is open on screen."],
+        ["Background", "⚙️", "The app is hidden but still alive."],
+        ["Terminated", "💤", "The app is closed. The phone can still wake it."],
+        ["Force-stopped", "⛔", "The user force-closed the app."],
+      ];
+      let os = "a",
+        st = 0,
+        t = [];
+      S.forEach((s) =>
+        $("dots").insertAdjacentHTML(
+          "beforeend",
+          `<span>${s[0]}<small>${s[1]}</small></span>`,
+        ),
+      );
+      ST.forEach((s, i) =>
+        $("st").insertAdjacentHTML(
+          "beforeend",
+          `<button data-i="${i}" aria-pressed="${!i}"><div class="ph"><span class="pulse">${s[1]}</span></div>${s[0]}</button>`,
+        ),
+      );
+      function show(n, msg) {
+        $("stage").setAttribute("class", "stage s" + n);
+        [...$("dots").children].forEach(
+          (d, i) => (d.className = i <= n ? "on" : ""),
+        );
+        $("say").textContent = msg || S[n][2];
       }
-      function reset() {
-        timers.forEach(clearTimeout);
-        timers = [];
-        $("dot").setAttribute("cx", 100);
-        $("new").setAttribute("opacity", 0);
-        $("old").setAttribute("opacity", 1);
-        $("steps").innerHTML = "";
-        steps().forEach(function (t) {
-          var li = document.createElement("li");
-          li.textContent = t;
-          $("steps").appendChild(li);
-        });
+      function stop() {
+        t.forEach(clearTimeout);
+        t = [];
       }
       function play() {
-        reset();
-        var list = $("steps").children,
-          blocked = state === "force";
-        if (blocked && os === "ios") {
-          for (var j = 0; j < list.length; j++) list[j].className = "on";
+        stop();
+        show(0, ST[st][2]);
+        if (st == 3 && os == "a") {
+          t.push(
+            setTimeout(() => {
+              show(1, "Force stop: nothing runs until you open the app again.");
+              $("stage").classList.add("blocked");
+            }, 1500),
+          );
           return;
         }
-        $("dot").setAttribute("cx", 290);
-        Array.prototype.forEach.call(list, function (li, i) {
-          timers.push(
-            setTimeout(function () {
-              li.className =
-                "on" + (blocked && i === list.length - 1 ? " stop" : "");
-              if (!blocked && i === 5) {
-                $("new").setAttribute("opacity", 1);
-                $("old").setAttribute("opacity", 0.25);
-              }
-            }, i * 1100),
-          );
-        });
+        [1, 2, 3, 4].forEach((n) =>
+          t.push(
+            setTimeout(
+              () =>
+                show(
+                  n,
+                  st == 3 && n == 2
+                    ? "On iPhone, swiping away is the force-quit. A relaunch is expected, but test it."
+                    : null,
+                ),
+              n * 1800,
+            ),
+          ),
+        );
       }
-      ["os", "state"].forEach(function (g) {
-        $(g).onclick = function (e) {
-          var v = e.target.dataset.v;
-          if (!v) return;
-          if (g === "os") os = v;
-          else state = v;
-          Array.prototype.forEach.call($(g).children, function (b) {
-            b.setAttribute("aria-pressed", b === e.target);
-          });
-          play();
-        };
-      });
+      $("os").onclick = (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        if (b.id == "dev") {
+          const on = document.body.classList.toggle("dev");
+          b.setAttribute("aria-pressed", on);
+          return;
+        }
+        os = b.dataset.v;
+        [...$("os").querySelectorAll("[data-v]")].forEach((x) =>
+          x.setAttribute("aria-pressed", x == b),
+        );
+        play();
+      };
+      $("st").onclick = (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        st = +b.dataset.i;
+        [...$("st").children].forEach((x) =>
+          x.setAttribute("aria-pressed", x == b),
+        );
+        $("stage").scrollIntoView({ behavior: "smooth", block: "center" });
+        play();
+      };
       $("play").onclick = play;
-      reset();
+      $("enter").onclick = () => {
+        stop();
+        show(
+          0,
+          "Our app listens for EXIT only, so entering a circle runs nothing.",
+        );
+      };
+      [
+        "Geofence|An invisible circle on a map.",
+        "Geolocation|Finding where the phone is.",
+        "ENTER / EXIT|Crossing into or out of the circle.",
+        "Foreground / Background|App on screen / app hidden.",
+        "Terminated|The app process is gone.",
+        "Force-stop / Force-quit|The user deliberately closes it (Android Settings / iPhone swipe).",
+        "native_geofence|The messenger between the phone and Flutter.",
+      ].forEach((r) => {
+        const [a, b] = r.split("|");
+        $("gl").insertAdjacentHTML(
+          "beforeend",
+          `<details><summary>${a}</summary>${b}</details>`,
+        );
+      });
+      show(0);
+      t.push(setTimeout(play, 900));
     </script>
   </body>
 </html>
