@@ -12,8 +12,14 @@ class LocalNotificationService implements NotificationService {
     importance: Importance.high,
   );
 
-  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
   Future<void>? _initialization;
+
+  IOSFlutterLocalNotificationsPlugin? get iosNotifications => _plugin
+      .resolvePlatformSpecificImplementation<
+        IOSFlutterLocalNotificationsPlugin
+      >();
 
   @override
   Future<void> init() => _initialization ??= _initialize();
@@ -33,12 +39,18 @@ class LocalNotificationService implements NotificationService {
 
     await _plugin.initialize(settings: settings);
     await _plugin
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
         ?.createNotificationChannel(_channel);
   }
 
   @override
-  Future<void> show({required int id, required String title, required String body}) async {
+  Future<void> show({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
     await init();
     await _plugin.show(
       id: id,
@@ -53,7 +65,11 @@ class LocalNotificationService implements NotificationService {
           priority: Priority.high,
           icon: 'launch_background',
         ),
-        iOS: DarwinNotificationDetails(presentAlert: true, presentBadge: true, presentSound: true),
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        ),
       ),
     );
   }
