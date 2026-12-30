@@ -51,7 +51,7 @@ class DefaultFirebaseOptions {
     }
   }
 
-  static const FirebaseOptions android = FirebaseOptions(
+  static final FirebaseOptions android = FirebaseOptions(
     apiKey: Env.firebaseAndroidApiKey,
     appId: Env.firebaseAndroidAppId,
     messagingSenderId: Env.firebaseMessagingSenderId,
@@ -59,7 +59,7 @@ class DefaultFirebaseOptions {
     storageBucket: Env.firebaseStorageBucket,
   );
 
-  static const FirebaseOptions ios = FirebaseOptions(
+  static final FirebaseOptions ios = FirebaseOptions(
     apiKey: Env.firebaseIosApiKey,
     appId: Env.firebaseIosAppId,
     messagingSenderId: Env.firebaseMessagingSenderId,
