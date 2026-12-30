@@ -6,12 +6,15 @@ import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:native_geofence/native_geofence.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'geofence_callback.dart';
 import 'services/local_notification_service.dart';
 
 final LocalNotificationService _notificationService =
     LocalNotificationService();
+const String _startupNotificationPermissionAttemptedKey =
+    'startup_notification_permission_attempted';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -68,6 +71,44 @@ class _GeofencePageState extends State<GeofencePage>
     WidgetsBinding.instance.addObserver(this);
     unawaited(_retryPendingWebhook());
     unawaited(_refreshDiagnosticsAfterRestore());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_requestStartupNotificationPermission());
+    });
+  }
+
+  Future<void> _requestStartupNotificationPermission() async {
+    try {
+      final preferences = SharedPreferencesAsync();
+      if (await preferences.getBool(
+            _startupNotificationPermissionAttemptedKey,
+          ) ??
+          false) {
+        return;
+      }
+
+      final current = await _notificationService.checkPermission();
+      if (current.isGranted || current.isProvisional || current.isRestricted) {
+        await preferences.setBool(
+          _startupNotificationPermissionAttemptedKey,
+          true,
+        );
+        return;
+      }
+
+      // Persist before displaying the system UI so dismissal, denial, or an app
+      // interruption cannot trigger another automatic prompt on the next launch.
+      await preferences.setBool(
+        _startupNotificationPermissionAttemptedKey,
+        true,
+      );
+      final status = await _notificationService.requestPermission();
+      if (status.isPermanentlyDenied && mounted) {
+        setState(() => _canOpenAppSettings = true);
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Could not request startup notification permission: $error');
+      debugPrintStack(stackTrace: stackTrace);
+    }
   }
 
   @override
@@ -444,33 +485,13 @@ class _GeofencePageState extends State<GeofencePage>
       }
 
       bool notificationGranted;
-      if (Platform.isIOS) {
-        final iosNotifications = _notificationService.iosNotifications;
-        final before = await iosNotifications?.checkPermissions();
-        _recordPermissionStatus(
-          'notifications before request',
-          before?.isEnabled.toString() ?? 'unknown',
-        );
-        if (!(before?.isEnabled ?? false)) {
-          await iosNotifications?.requestPermissions(
-            alert: true,
-            badge: true,
-            sound: true,
-          );
-        }
-        final after = await iosNotifications?.checkPermissions();
-        _recordPermissionStatus(
-          'notifications after request',
-          after?.isEnabled.toString() ?? 'unknown',
-        );
-        notificationGranted = after?.isEnabled ?? false;
-      } else {
-        final before = await Permission.notification.status;
-        _logPermissionStatus('notification before request', before);
-        final status = await Permission.notification.request();
-        _logPermissionStatus('notification after request', status);
-        notificationGranted = status.isGranted || status.isProvisional;
-      }
+      final before = await _notificationService.checkPermission();
+      _logPermissionStatus('notification before request', before);
+      final status = before.isDenied
+          ? await _notificationService.requestPermission()
+          : before;
+      _logPermissionStatus('notification after request', status);
+      notificationGranted = status.isGranted || status.isProvisional;
       if (!notificationGranted) {
         _setMessage(
           'Notification permission was not granted. The geofence will still start, but alerts may not be shown.',

@@ -1,4 +1,5 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'notification_service.dart';
 
@@ -17,6 +18,11 @@ class LocalNotificationService implements NotificationService {
 
   IOSFlutterLocalNotificationsPlugin? get iosNotifications =>
       _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+
+  Future<PermissionStatus> checkPermission() => Permission.notification.status;
+
+  Future<PermissionStatus> requestPermission() =>
+      Permission.notification.request();
 
   @override
   Future<void> init() => _initialization ??= _initialize();
