@@ -33,6 +33,12 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Local environment configuration
+.env
+.env.*
+!.env.example
+lib/core/config/env.g.dart
+
 # Symbolication related
 app.*.symbols
 
@@ -46,3 +52,20 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Android release signing
+/android/key.properties
+*.jks
+*.keystore
+
+# Firebase configuration
+**/google-services.json
+**/GoogleService-Info.plist
+
+# Environment configuration
+.env
+.env.*
+!.env.example
+
+# Generated environment configuration
+lib/core/config/env.g.dart

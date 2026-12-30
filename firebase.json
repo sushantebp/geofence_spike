@@ -1,0 +1,30 @@
+{
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "geofence-spike",
+          "appId": "1:210243924515:android:adfca1ed64d443bacff796",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "ios": {
+        "default": {
+          "projectId": "geofence-spike",
+          "appId": "1:210243924515:ios:37008b65c74e1254cff796",
+          "uploadDebugSymbols": false,
+          "fileOutput": "ios/Runner/GoogleService-Info.plist"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "geofence-spike",
+          "configurations": {
+            "android": "1:210243924515:android:adfca1ed64d443bacff796",
+            "ios": "1:210243924515:ios:37008b65c74e1254cff796"
+          }
+        }
+      }
+    }
+  }
+}
