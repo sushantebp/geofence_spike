@@ -1,0 +1,100 @@
+name: Android Staging
+
+on:
+  push:
+    branches:
+      - release
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-staging:
+    name: Build Android staging APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Generate Envied configuration
+        run: |
+          cp .env.example .env
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Restore Android release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64 secret}"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$HOME/geofence-spike-release.jks"
+          chmod 600 "$HOME/geofence-spike-release.jks"
+
+      - name: Create Android signing properties
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD secret}"
+          : "${ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD secret}"
+          : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS secret}"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          def escape_property(value: str) -> str:
+              value = value.replace("\\", "\\\\")
+              value = value.replace("\n", "\\n").replace("\r", "\\r")
+              if value.startswith(" "):
+                  value = "\\ " + value[1:]
+              return value
+
+          properties = {
+              "storeFile": str(Path.home() / "geofence-spike-release.jks"),
+              "storePassword": os.environ["ANDROID_KEYSTORE_PASSWORD"],
+              "keyPassword": os.environ["ANDROID_KEY_PASSWORD"],
+              "keyAlias": os.environ["ANDROID_KEY_ALIAS"],
+          }
+          path = Path("android/key.properties")
+          path.write_text("".join(
+              f"{key}={escape_property(value)}\n"
+              for key, value in properties.items()
+          ))
+          path.chmod(0o600)
+          PY
+
+      - name: Restore Android Firebase configuration
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_GOOGLE_SERVICES_JSON_BASE64:?Missing ANDROID_GOOGLE_SERVICES_JSON_BASE64 secret}"
+          printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+          test -s android/app/google-services.json
+          python3 -m json.tool android/app/google-services.json > /dev/null
+
+      - name: Remove any previous APK
+        run: rm -f build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-staging-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
