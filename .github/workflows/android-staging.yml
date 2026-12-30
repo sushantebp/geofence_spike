@@ -1,3 +1,4 @@
+
 name: Android Staging
 
 on:
@@ -11,7 +12,7 @@ permissions:
 
 jobs:
   build-android-staging:
-    name: Build Android staging APK
+    name: Build and distribute Android staging APK
     runs-on: ubuntu-latest
 
     steps:
@@ -48,9 +49,11 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
+
           : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD secret}"
           : "${ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD secret}"
           : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS secret}"
+
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -68,6 +71,7 @@ jobs:
               "keyPassword": os.environ["ANDROID_KEY_PASSWORD"],
               "keyAlias": os.environ["ANDROID_KEY_ALIAS"],
           }
+
           path = Path("android/key.properties")
           path.write_text("".join(
               f"{key}={escape_property(value)}\n"
@@ -98,3 +102,32 @@ jobs:
           name: android-staging-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+
+      - name: Distribute APK to QA testers
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_ANDROID_APP_ID: ${{ vars.FIREBASE_ANDROID_APP_ID }}
+        run: |
+          set -euo pipefail
+
+          : "${FIREBASE_SERVICE_ACCOUNT:?Missing FIREBASE_SERVICE_ACCOUNT_JSON secret}"
+          : "${FIREBASE_ANDROID_APP_ID:?Missing FIREBASE_ANDROID_APP_ID variable}"
+
+          echo "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
+          chmod 600 "$RUNNER_TEMP/firebase-service-account.json"
+
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-service-account.json"
+
+          firebase appdistribution:distribute \
+            build/app/outputs/flutter-apk/app-release.apk \
+            --app "$FIREBASE_ANDROID_APP_ID" \
+            --groups "qa-team" \
+            --release-notes "Automated Android staging build from GitHub Actions."
